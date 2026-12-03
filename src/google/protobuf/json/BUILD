@@ -100,6 +100,8 @@ cc_library(
         "//src/google/protobuf/stubs",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:charset",
         "@abseil-cpp//absl/strings:str_format",
@@ -224,6 +226,7 @@ cc_library(
         ":lexer",
         ":untyped_message",
         "//:type_cc_proto",
+        "//:wrappers_cc_proto",
         "//src/google/protobuf",
         "//src/google/protobuf:json_enumvalue_options_cc_proto",
         "//src/google/protobuf:port",
@@ -299,6 +302,7 @@ cc_library(
         "//src/google/protobuf/io:zero_copy_sink",
         "//src/google/protobuf/stubs",
         "//src/google/protobuf/util:type_resolver",
+        "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
@@ -337,7 +341,7 @@ cc_proto_library(
 py_proto_library(
     name = "json_enumval_custom_string_py_proto",
     testonly = True,
-    visibility = ["//third_party/py/google/protobuf/internal:__pkg__"],
+    visibility = ["//python/google/protobuf/internal:__pkg__"],
     deps = [":json_enumval_custom_string_proto"],
 )
 
@@ -347,11 +351,13 @@ cc_test(
     deps = [
         ":json",
         ":json_enumval_custom_string_cc_proto",
+        "//src/google/protobuf",
         "//src/google/protobuf:arena",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:optional",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

@@ -50,11 +50,9 @@
 #include "absl/hash/hash.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
-#include "absl/strings/charset.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
@@ -71,6 +69,7 @@
 #include "google/protobuf/any.h"
 #include "google/protobuf/cpp_edition_defaults.h"
 #include "google/protobuf/cpp_features.pb.h"
+#include "google/protobuf/cpp_file_options.pb.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/descriptor_builder.h"
 #include "google/protobuf/descriptor_database.h"
@@ -120,7 +119,7 @@ using ::google::protobuf::internal::ToJsonName;
 
 namespace {
 
-constexpr int kPackageLimit = 100;
+constexpr int kPackageLimit = 64;
 
 #ifdef PROTOBUF_UNSAFE_DISABLE_MAX_FIELD_COUNT_CHECK
 constexpr int kMaxFieldsPerMessage = std::numeric_limits<int32_t>::max();
@@ -1700,7 +1699,7 @@ class DescriptorPool::Tables::ScopedBuildState {
   BuildState state_;
 };
 
-DescriptorPool::Tables::Tables() {}
+DescriptorPool::Tables::Tables() = default;
 
 DescriptorPool::Tables::~Tables() { ABSL_DCHECK(build_state_ == nullptr); }
 
@@ -1821,6 +1820,18 @@ class ABSL_SCOPED_LOCKABLE ReaderMutexLockMaybe {
 };
 }  // namespace
 
+bool DescriptorPool::WithBuildTransaction(ErrorCollector* error_collector,
+                                          absl::FunctionRef<void()> fn) const {
+  DeferredValidation deferred_validation(this, error_collector);
+  {
+    absl::MutexLockMaybe lock(mutex());
+    build_started_ = true;
+    Tables::ScopedBuildState build_state(*tables_, deferred_validation);
+    fn();
+  }
+  return deferred_validation.Validate();
+}
+
 template <typename FindInTable, typename FindInUnderlay,
           typename TryFindInFallbackDb>
 auto DescriptorPool::LookupWithFallback(
@@ -1828,32 +1839,33 @@ auto DescriptorPool::LookupWithFallback(
     TryFindInFallbackDb try_find_in_fallback_db) const {
   using ResultT = decltype(find_in_table(*tables_));
 
-  // 1. Fast path: reader lock on cached tables.
-  if (absl::Mutex* mu = mutex()) {
-    absl::ReaderMutexLock lock(*mu);
+  // 1. Fast path: shared reader lock on cached tables.
+  {
+    ReaderMutexLockMaybe lock(mutex());
     ResultT result = find_in_table(*tables_);
     if (result != nullptr) return result;
   }
 
-  // 2. Slow path: exclusive lock for underlay and fallback database.
-  DeferredValidation deferred_validation(this);
-  ResultT result{};
-  {
-    absl::MutexLockMaybe lock(mutex());
-    result = find_in_table(*tables_);
-    if (result == nullptr && underlay_ != nullptr) {
-      result = find_in_underlay(*underlay_);
-    }
-    if (result == nullptr && fallback_database_ != nullptr) {
-      Tables::ScopedBuildState build_state(*tables_, deferred_validation);
-      if (try_find_in_fallback_db()) {
-        result = find_in_table(*tables_);
-      }
-    }
+  // 2. Check underlay outside this pool's mutex.
+  // The underlay handles its own internal synchronization.
+  if (underlay_ != nullptr) {
+    ResultT result = find_in_underlay(*underlay_);
+    if (result != nullptr) return result;
   }
 
-  // 3. Deferred validation outside the lock.
-  if (!deferred_validation.Validate()) {
+  // If there is no fallback database, nothing can be loaded on-demand.
+  if (fallback_database_ == nullptr) {
+    return ResultT{};
+  }
+
+  // 3. Fallback database query under exclusive build transaction.
+  ResultT result{};
+  if (!WithBuildTransaction(default_error_collector_, [&] {
+        result = find_in_table(*tables_);
+        if (result == nullptr && try_find_in_fallback_db()) {
+          result = find_in_table(*tables_);
+        }
+      })) {
     return ResultT{};
   }
   return result;
@@ -2242,48 +2254,29 @@ absl::string_view DescriptorPool::ErrorCollector::ErrorLocationName(
   return "UNKNOWN";
 }
 
-DescriptorPool::DescriptorPool()
-    : fallback_database_(nullptr),
-      default_error_collector_(nullptr),
-      underlay_(nullptr),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+DescriptorPool::DescriptorPool() : DescriptorPool(Options{}) {}
 
 DescriptorPool::DescriptorPool(DescriptorDatabase* fallback_database,
                                ErrorCollector* error_collector)
-    : fallback_database_(fallback_database),
-      default_error_collector_(error_collector),
-      underlay_(nullptr),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+    : DescriptorPool([&] {
+        Options options;
+        options.fallback_database = fallback_database;
+        options.error_collector = error_collector;
+        return options;
+      }()) {}
 
 DescriptorPool::DescriptorPool(const DescriptorPool* underlay)
-    : fallback_database_(nullptr),
-      default_error_collector_(nullptr),
-      underlay_(underlay),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+    : DescriptorPool([&] {
+        Options options;
+        options.underlay = underlay;
+        return options;
+      }()) {}
+
+DescriptorPool::DescriptorPool(const Options& options)
+    : fallback_database_(options.fallback_database),
+      default_error_collector_(options.error_collector),
+      underlay_(options.underlay),
+      tables_(new Tables) {}
 
 DescriptorPool::~DescriptorPool() = default;
 
@@ -2354,7 +2347,7 @@ DescriptorPool* DescriptorPool::internal_generated_pool() {
 
 const DescriptorPool* DescriptorPool::generated_pool() {
   const DescriptorPool* pool = internal_generated_pool();
-  // Ensure that descriptor.proto and cpp_features.proto get registered in the
+  // Ensure that lazily-initialized bootstrap protos get registered in the
   // generated pool. They're special cases because they're included in the full
   // runtime. We have to avoid registering it pre-main, because we need to
   // ensure that the linker --gc-sections step can strip out the full runtime if
@@ -2363,6 +2356,8 @@ const DescriptorPool* DescriptorPool::generated_pool() {
   (void)DescriptorProto::descriptor();
   // TODO: Remove this suppression.
   (void)pb::CppFeatures::descriptor();
+  (void)pb::file::CppFileOptions::descriptor();
+  (void)pb::enumvalue::JsonEnumValueOptions::descriptor();
   return pool;
 }
 
@@ -2555,9 +2550,9 @@ void DescriptorPool::FindAllExtensions(
     }
 
     tables_->FindAllExtensions(extendee, &extensions);
-    if (underlay_ != nullptr) {
-      underlay_->FindAllExtensions(extendee, &extensions);
-    }
+  }
+  if (underlay_ != nullptr) {
+    underlay_->FindAllExtensions(extendee, &extensions);
   }
   if (deferred_validation.Validate()) {
     out->insert(out->end(), extensions.begin(), extensions.end());
@@ -4308,20 +4303,15 @@ const FileDescriptor* DescriptorPool::BuildFileCollectingErrors(
       << "Cannot call BuildFile on a DescriptorPool that uses a "
          "DescriptorDatabase.  You must instead find a way to get your file "
          "into the underlying database.";
-  ABSL_CHECK(mutex() == nullptr);  // Implied by the above ABSL_CHECK.
-  build_started_ = true;
-  DeferredValidation deferred_validation(this, error_collector);
-  const FileDescriptor* file;
-  {
-    Tables::ScopedBuildState build_state(*tables_, deferred_validation);
-    file =
-        internal::DescriptorBuilder::New(this, tables_.get(), error_collector)
-            ->BuildFile(proto);
+  const FileDescriptor* file = nullptr;
+  if (!WithBuildTransaction(error_collector, [&] {
+        file = internal::DescriptorBuilder::New(this, tables_.get(),
+                                                error_collector)
+                   ->BuildFile(proto);
+      })) {
+    return nullptr;
   }
-  if (deferred_validation.Validate()) {
-    return file;
-  }
-  return nullptr;
+  return file;
 }
 
 const FileDescriptor* DescriptorPool::BuildFileFromDatabase(
@@ -4349,11 +4339,6 @@ const FileDescriptor* DescriptorPool::BuildFileFromDatabase(
 }
 
 absl::Status DescriptorPool::SetFeatureSetDefaults(FeatureSetDefaults spec) {
-  if (build_started_) {
-    return absl::FailedPreconditionError(
-        "Feature set defaults can't be changed once the pool has started "
-        "building.");
-  }
   if (spec.minimum_edition() > spec.maximum_edition()) {
     return absl::InvalidArgumentError(
         absl::StrCat("Invalid edition range ", spec.minimum_edition(), " to ",
@@ -4372,6 +4357,12 @@ absl::Status DescriptorPool::SetFeatureSetDefaults(FeatureSetDefaults spec) {
           edition_default.edition(), "."));
     }
     prev_edition = edition_default.edition();
+  }
+  absl::MutexLockMaybe lock(mutex());
+  if (build_started_) {
+    return absl::FailedPreconditionError(
+        "Feature set defaults can't be changed once the pool has started "
+        "building.");
   }
   feature_set_defaults_spec_ =
       std::make_unique<FeatureSetDefaults>(std::move(spec));
@@ -4409,6 +4400,7 @@ const FeatureSetDefaults& DescriptorPool::GetFeatureSetDefaults() const {
 }
 
 bool DescriptorPool::ResolvesFeaturesForImpl(int extension_number) const {
+  ReaderMutexLockMaybe lock(mutex());
   for (const auto& edition_default : GetFeatureSetDefaults().defaults()) {
     if (!internal::PrivateAccess::GetExtensionSet(
              edition_default.fixed_features())
@@ -5898,11 +5890,8 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   if (!has_errors()) {
     OptionInterpreter option_interpreter(
         this, /*update_source_code_info=*/info != nullptr);
-    for (std::vector<OptionsToInterpret>::iterator iter =
-             options_to_interpret_.begin();
-         iter != options_to_interpret_.end(); ++iter) {
-      option_interpreter.InterpretNonExtensionOptions(&(*iter));
-    }
+    option_interpreter.InterpretNonExtensionOptions(
+        absl::MakeSpan(options_to_interpret_));
 
     // Handle feature resolution.  This must occur after option interpretation,
     // but before validation.
@@ -5934,11 +5923,8 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     // Interpret any remaining uninterpreted options gathered into
     // options_to_interpret_ during descriptor building.  Cross-linking has made
     // extension options known, so all interpretations should now succeed.
-    for (std::vector<OptionsToInterpret>::iterator iter =
-             options_to_interpret_.begin();
-         iter != options_to_interpret_.end(); ++iter) {
-      option_interpreter.InterpretOptionExtensions(&(*iter));
-    }
+    option_interpreter.InterpretOptionExtensions(
+        absl::MakeSpan(options_to_interpret_));
     options_to_interpret_.clear();
     if (info != nullptr) {
       option_interpreter.UpdateSourceCodeInfo(info);
@@ -6790,6 +6776,28 @@ void internal::DescriptorBuilder::CheckEnumValueUniqueness(
   }
 }
 
+namespace {
+
+// Returns the custom JSON string configured via `(pb.enumvalue.json).string`
+// on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+// `ev->options()` and remains valid for `ev`'s lifetime.
+absl::optional<absl::string_view> GetCustomEnumJsonString(
+    const EnumValueDescriptor* ev) {
+  const EnumValueOptions& options = ev->options();
+  if (IsDefaultInstance(options) ||
+      !options.HasExtension(pb::enumvalue::json)) {
+    return absl::nullopt;
+  }
+  const pb::enumvalue::JsonEnumValueOptions& ext =
+      options.GetExtension(pb::enumvalue::json);
+  if (!ext.has_string()) {
+    return absl::nullopt;
+  }
+  return ext.string();
+}
+
+}  // namespace
+
 void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     const EnumDescriptorProto& proto, const EnumDescriptor* result) {
   absl::flat_hash_map<absl::string_view, const EnumValueDescriptor*>
@@ -6798,26 +6806,18 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
 
   for (int i = 0; i < result->value_count(); ++i) {
     const EnumValueDescriptor* value = result->value(i);
+    absl::optional<absl::string_view> current_custom =
+        GetCustomEnumJsonString(value);
 
     // If we allow aliases and custom json strings are used, we need to ensure
     // that the custom json strings are the same for all aliases.
     if (result->options().allow_alias()) {
-      auto insert_num_result =
+      auto [it, inserted] =
           first_value_by_number.try_emplace(value->number(), value);
-      if (!insert_num_result.second) {
-        const EnumValueDescriptor* primary = insert_num_result.first->second;
-
-        auto get_custom_string = [](const EnumValueDescriptor* ev)
-            -> absl::optional<absl::string_view> {
-          const auto& ext = ev->options().GetExtension(pb::enumvalue::json);
-          if (ext.has_string()) {
-            return ext.string();
-          }
-          return absl::nullopt;
-        };
-
-        auto primary_custom = get_custom_string(primary);
-        auto current_custom = get_custom_string(value);
+      if (!inserted) {
+        const EnumValueDescriptor* primary = it->second;
+        absl::optional<absl::string_view> primary_custom =
+            GetCustomEnumJsonString(primary);
 
         if (primary_custom != current_custom) {
           AddError(result->full_name(), proto.value(i),
@@ -6867,10 +6867,8 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     check_and_insert(value->name(), false);
 
     // Ensure that custom JSON strings cannot collide with themselves.
-    if (value->options().HasExtension(pb::enumvalue::json)) {
-      absl::string_view custom_string =
-          value->options().GetExtension(pb::enumvalue::json).string();
-      check_and_insert(custom_string, true);
+    if (current_custom.has_value()) {
+      check_and_insert(*current_custom, true);
     }
   }
 }
@@ -7385,6 +7383,14 @@ void internal::DescriptorBuilder::CrossLinkField(
                    field->type_ == FieldDescriptor::TYPE_GROUP ||
                    field->type_ == FieldDescriptor::TYPE_ENUM)
             << proto;
+        // A malformed name can never be resolved, and InternalTypeOnceInit()
+        // relies on it being valid to create a placeholder.
+        if (!ValidateQualifiedName(proto.type_name())) {
+          AddNotDefinedError(field->full_name(), proto,
+                             DescriptorPool::ErrorCollector::TYPE,
+                             proto.type_name());
+          return;
+        }
         // Save the symbol names for later for lookup, and allocate the once
         // object needed for the accessors.
         const std::string& name = proto.type_name();
@@ -7913,7 +7919,10 @@ void internal::DescriptorBuilder::MaybeAddError(
 
 void internal::DescriptorBuilder::ValidateOptions(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
-  if (pool_->lazily_build_dependencies_ && (!field || !field->message_type())) {
+  // Only defer the checks for fields whose type will be resolved lazily, since
+  // they depend on the type, and calling message_type() or enum_type() here
+  // would try to resolve it before the file has finished building.
+  if (pool_->lazily_build_dependencies_ && field->type_once_ != nullptr) {
     return;
   }
   if (pool_->enforce_feature_support_validation_) {
@@ -8318,11 +8327,10 @@ void internal::DescriptorBuilder::ValidateOptions(
                   DescriptorPool::ErrorCollector::OPTION_NAME);
   }
 
-  if (enum_value->options().HasExtension(pb::enumvalue::json)) {
-    absl::string_view custom_string =
-        enum_value->options().GetExtension(pb::enumvalue::json).string();
-
-    if (absl::StrContains(custom_string, '\0')) {
+  if (absl::optional<absl::string_view> custom_string =
+          GetCustomEnumJsonString(enum_value);
+      custom_string.has_value()) {
+    if (absl::StrContains(*custom_string, '\0')) {
       AddError(enum_value->full_name(), proto,
                DescriptorPool::ErrorCollector::OPTION_VALUE,
                "Custom JSON strings cannot contain embedded null characters.");
@@ -8331,7 +8339,7 @@ void internal::DescriptorBuilder::ValidateOptions(
     // If the custom string is a number, it must match the enum value's number,
     // otherwise, there would be an ambiguity -- we'll block the possibility.
     int32_t parsed_val;
-    if (absl::SimpleAtoi(custom_string, &parsed_val)) {
+    if (absl::SimpleAtoi(*custom_string, &parsed_val)) {
       if (parsed_val != enum_value->number()) {
         AddError(enum_value->full_name(), proto,
                  DescriptorPool::ErrorCollector::OPTION_VALUE, [&] {
@@ -8339,7 +8347,7 @@ void internal::DescriptorBuilder::ValidateOptions(
                        "Custom JSON string \"%s\" parses as integer %d, which "
                        "does not match the "
                        "enum value's number %d.",
-                       custom_string, parsed_val, enum_value->number());
+                       *custom_string, parsed_val, enum_value->number());
                  });
       }
     }
@@ -8912,15 +8920,31 @@ void FieldDescriptor::InternalTypeOnceInit() const {
   const char* lazy_type_name = reinterpret_cast<const char*>(type_once_ + 1);
   const char* lazy_default_value_enum_name =
       lazy_type_name + strlen(lazy_type_name) + 1;
-  Symbol result = file()->pool()->CrossLinkOnDemandHelper(
-      lazy_type_name, type_ == FieldDescriptor::TYPE_ENUM);
-  if (result.type() == Symbol::MESSAGE) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_MESSAGE ||
-               type_ == FieldDescriptor::TYPE_GROUP);
-    type_descriptor_.message_type = result.descriptor();
-  } else if (result.type() == Symbol::ENUM) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_ENUM);
+  const bool is_enum = type_ == FieldDescriptor::TYPE_ENUM;
+  Symbol result =
+      file()->pool()->CrossLinkOnDemandHelper(lazy_type_name, is_enum);
+  // Lazily built files skip the cross-link checks. Similarly, a map entry is
+  // always nested in the same file as the map field, so it is resolved eagerly
+  // and can never be the target of a lazily resolved field.
+  //
+  // Fall back to a placeholder in all of these cases. Note that placeholders
+  // have no options.
+  const bool is_valid_type =
+      is_enum ? result.type() == Symbol::ENUM
+              : result.type() == Symbol::MESSAGE &&
+                    (result.descriptor()->is_placeholder() ||
+                     !result.descriptor()->options().map_entry());
+  if (!is_valid_type) {
+    result = file()->pool()->NewPlaceholder(
+        lazy_type_name, is_enum ? DescriptorPool::PLACEHOLDER_ENUM
+                                : DescriptorPool::PLACEHOLDER_MESSAGE);
+    // The type name was validated when the field was cross-linked.
+    ABSL_CHECK(!result.IsNull()) << lazy_type_name;
+  }
+  if (is_enum) {
     enum_type = type_descriptor_.enum_type = result.enum_descriptor();
+  } else {
+    type_descriptor_.message_type = result.descriptor();
   }
 
   if (enum_type) {
@@ -8938,6 +8962,12 @@ void FieldDescriptor::InternalTypeOnceInit() const {
       }
       Symbol result_enum = file()->pool()->CrossLinkOnDemandHelper(name, true);
       default_value_enum_ = result_enum.enum_value_descriptor();
+      // Enum values are siblings of their type, so the name may resolve to a
+      // value of a different enum in the same scope.
+      if (default_value_enum_ != nullptr &&
+          default_value_enum_->type() != enum_type) {
+        default_value_enum_ = nullptr;
+      }
     } else {
       default_value_enum_ = nullptr;
     }
@@ -9017,6 +9047,36 @@ const FileDescriptor* FileDescriptor::dependency(int index) const {
                     this);
   }
   return dependencies_[index];
+}
+
+std::vector<const FileDescriptor*> FileDescriptor::GetPublicImportClosure()
+    const {
+  if (public_dependency_count() == 0) {
+    return {this};
+  }
+
+  struct Frame {
+    const FileDescriptor* file;
+    int next_dep;
+  };
+  std::vector<const FileDescriptor*> closure;
+  closure.reserve(public_dependency_count() + 1);
+  absl::flat_hash_set<const FileDescriptor*> visited = {this};
+  std::vector<Frame> stack = {{this, 0}};
+  while (!stack.empty()) {
+    Frame& top = stack.back();
+    if (top.next_dep < top.file->public_dependency_count()) {
+      const FileDescriptor* dep = top.file->public_dependency(top.next_dep++);
+      ABSL_CHECK(dep != nullptr);
+      if (visited.insert(dep).second) {
+        stack.push_back({dep, 0});
+      }
+    } else {
+      closure.push_back(top.file);
+      stack.pop_back();
+    }
+  }
+  return closure;
 }
 
 absl::string_view FileDescriptor::option_dependency_name(int index) const {
@@ -9180,6 +9240,7 @@ bool IsStringFieldWithPrivatizedAccessors(const FieldDescriptor& field) {
   ) {
     return true;
   }
+
 
   return false;
 }

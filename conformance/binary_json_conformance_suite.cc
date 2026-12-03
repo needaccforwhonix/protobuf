@@ -12,12 +12,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "google/protobuf/descriptor.pb.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
 #include "absl/log/die_if_null.h"
@@ -216,6 +218,21 @@ std::string MismatchedWireTypeField(
   }
   return absl::StrCat(
       tag(field_number, WireFormatLite::WIRETYPE_LENGTH_DELIMITED), delim("a"));
+}
+
+// Encodes `field_number` with wire type WIRETYPE_FIXED64 using an 8-byte
+// payload starting with `entry_field_data` and padded to 8 bytes.
+std::string Fixed64WrongTagTypeField(int field_number,
+                                     absl::string_view entry_field_data) {
+  ABSL_CHECK_LE(entry_field_data.size(), 6u);
+  const int padding_varint_extra_bytes =
+      static_cast<int>(8 - entry_field_data.size() - 2);
+  const std::string payload =
+      absl::StrCat(entry_field_data, tag(3, WireFormatLite::WIRETYPE_VARINT),
+                   longvarint(0, padding_varint_extra_bytes));
+  ABSL_CHECK_EQ(payload.size(), 8u);
+  return absl::StrCat(tag(field_number, WireFormatLite::WIRETYPE_FIXED64),
+                      payload);
 }
 
 bool IsProto3Default(FieldDescriptor::Type type,
@@ -527,6 +544,102 @@ void BinaryAndJsonConformanceSuite::RunEdition2026Tests() {
       [](const Json::Value& value) {
         return value["optionalForeignEnum"].asString() == "customBar";
       });
+
+  // An empty (pb.enumvalue.json) = {} submessage leaves the custom JSON string
+  // unset and must behave identically to omitting the option.
+  RunValidProtobufTest<TestAllTypesEdition2026>(
+      "ValidEnumEmptyJsonOption", RECOMMENDED,
+      absl::StrCat(field(2, WireFormatLite::WIRETYPE_VARINT, varint(7)),
+                   field(6, WireFormatLite::WIRETYPE_VARINT, varint(1)),
+                   field(7, WireFormatLite::WIRETYPE_VARINT, varint(1))),
+      R"pb(
+        optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION
+        optional_empty_option_enum: ENUM_ONLY_EMPTY_OPTION_EDITION2026_FOO
+        optional_empty_option_before_empty_string:
+            ENUM_EMPTY_OPTION_BEFORE_EMPTY_STRING_EDITION2026_EMPTY_OPTION_FIRST
+      )pb");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueEmptyJsonOption", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueEmptyJsonOptionSecond", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueEmptyJsonOptionInt", RECOMMENDED,
+      R"({"optionalForeignEnum": 7})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueAliasedEmptyJsonOption", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_ALIAS_EMPTY_OPTION"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_ALIAS_EMPTY_OPTION");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueAliasedOmittedWithEmptyJsonOption", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_ALIAS_OMITTED"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_ALIAS_EMPTY_OPTION");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueAliasedOmittedFirstWithEmptyJsonOption", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_ALIAS_OMITTED_FIRST"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_ALIAS_OMITTED_FIRST");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumValueAliasedEmptyJsonOptionSecond", RECOMMENDED,
+      R"({"optionalForeignEnum": "FOREIGN_ENUM_EDITION2026_ALIAS_EMPTY_OPTION_SECOND"})",
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_ALIAS_OMITTED_FIRST");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "RepeatedEnumValueEmptyJsonOption", RECOMMENDED,
+      R"({"repeatedForeignEnum": ["", "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION", "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO"]})",
+      R"(
+        repeated_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY
+        repeated_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION
+        repeated_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO
+      )");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "MapEnumValueEmptyJsonOption", RECOMMENDED,
+      R"({"mapStringForeignEnum": {"a": "", "b": "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION", "c": "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO"}})",
+      R"(
+        map_string_foreign_enum {
+          key: "a"
+          value: FOREIGN_ENUM_EDITION2026_EMPTY
+        }
+        map_string_foreign_enum {
+          key: "b"
+          value: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION
+        }
+        map_string_foreign_enum {
+          key: "c"
+          value: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION_TWO
+        }
+      )");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumOnlyEmptyOptionZeroDefaultName", RECOMMENDED,
+      R"({"optionalEmptyOptionEnum": "ENUM_ONLY_EMPTY_OPTION_EDITION2026_UNSPECIFIED"})",
+      "optional_empty_option_enum: "
+      "ENUM_ONLY_EMPTY_OPTION_EDITION2026_UNSPECIFIED");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumOnlyEmptyOptionDefaultName", RECOMMENDED,
+      R"({"optionalEmptyOptionEnum": "ENUM_ONLY_EMPTY_OPTION_EDITION2026_FOO"})",
+      "optional_empty_option_enum: ENUM_ONLY_EMPTY_OPTION_EDITION2026_FOO");
+  ExpectParseFailureForJson<TestAllTypesEdition2026>(
+      "EnumValueEmptyJsonOptionRejectsEmptyString", RECOMMENDED,
+      R"({"optionalEmptyOptionEnum": ""})");
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumEmptyOptionBeforeEmptyString", RECOMMENDED,
+      R"({"optionalEmptyOptionBeforeEmptyString": ""})",
+      "optional_empty_option_before_empty_string: "
+      "ENUM_EMPTY_OPTION_BEFORE_EMPTY_STRING_EDITION2026_EMPTY_STRING_SECOND");
+  RunValidJsonTestWithValidator<TestAllTypesEdition2026>(
+      "EnumEmptyOptionBeforeEmptyStringOutput", RECOMMENDED,
+      R"({"optionalEmptyOptionBeforeEmptyString": "ENUM_EMPTY_OPTION_BEFORE_EMPTY_STRING_EDITION2026_EMPTY_STRING_SECOND"})",
+      [](const Json::Value& value) {
+        return value["optionalEmptyOptionBeforeEmptyString"].isString() &&
+               value["optionalEmptyOptionBeforeEmptyString"].asString().empty();
+      });
+  RunValidJsonTest<TestAllTypesEdition2026>(
+      "EnumEmptyOptionBeforeEmptyStringFirstValue", RECOMMENDED,
+      R"({"optionalEmptyOptionBeforeEmptyString": "ENUM_EMPTY_OPTION_BEFORE_EMPTY_STRING_EDITION2026_EMPTY_OPTION_FIRST"})",
+      "optional_empty_option_before_empty_string: "
+      "ENUM_EMPTY_OPTION_BEFORE_EMPTY_STRING_EDITION2026_EMPTY_OPTION_FIRST");
   // A value without the option keeps using its declared name in JSON.
   RunValidJsonTestWithValidator<TestAllTypesEdition2026>(
       "EnumValueWithoutCustomJsonNameOutput", REQUIRED,
@@ -691,6 +804,37 @@ void BinaryAndJsonConformanceSuite::RunMessageSetTests() {
             })pb"
       // clang-format on
   );
+
+  // MessageSet items missing their closing END_GROUP tag must fail to parse,
+  // including when type_id and message are both present or when followed by a
+  // complete item (whose START_GROUP(1)...END_GROUP(1) skips as an unknown
+  // nested group inside the unclosed outer item).
+  ExpectParseFailureForProto<TestAllTypesProto2>(
+      len(500, tag(1, WireFormatLite::WIRETYPE_START_GROUP)),
+      "InvalidMessageSetEncoding.TruncatedEmptyItem", REQUIRED);
+  ExpectParseFailureForProto<TestAllTypesProto2>(
+      len(500, absl::StrCat(
+                   tag(1, WireFormatLite::WIRETYPE_START_GROUP),
+                   field(2, WireFormatLite::WIRETYPE_VARINT, varint(4135312)))),
+      "InvalidMessageSetEncoding.TruncatedItemAfterTypeId", REQUIRED);
+  ExpectParseFailureForProto<TestAllTypesProto2>(
+      len(500,
+          absl::StrCat(
+              tag(1, WireFormatLite::WIRETYPE_START_GROUP),
+              field(2, WireFormatLite::WIRETYPE_VARINT, varint(4135312)),
+              len(3, field(9, WireFormatLite::WIRETYPE_VARINT, varint(99))))),
+      "InvalidMessageSetEncoding.TruncatedItemCompletePayload", REQUIRED);
+  ExpectParseFailureForProto<TestAllTypesProto2>(
+      len(500, absl::StrCat(
+                   tag(1, WireFormatLite::WIRETYPE_START_GROUP),
+                   field(2, WireFormatLite::WIRETYPE_VARINT, varint(1547769)),
+                   len(3, len(25, "foo")),
+                   group(1, absl::StrCat(
+                                field(2, WireFormatLite::WIRETYPE_VARINT,
+                                      varint(4135312)),
+                                len(3, field(9, WireFormatLite::WIRETYPE_VARINT,
+                                             varint(99))))))),
+      "InvalidMessageSetEncoding.TruncatedItemFollowedByValidItem", REQUIRED);
 }
 
 void BinaryAndJsonConformanceSuite::RunRecursionLimitTests() {
@@ -836,17 +980,12 @@ void BinaryAndJsonConformanceSuite::ExpectParseFailureForJson(
   }
 }
 
-template <typename MessageType>
-void BinaryAndJsonConformanceSuite::RunValidJsonTestWithValidator(
-    const std::string& test_name, ConformanceLevel level,
-    const std::string& input_json, const Validator& validator) {
-  MessageType prototype;
-  ConformanceRequestSetting setting(
-      level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
-      prototype, test_name, input_json);
+void BinaryAndJsonConformanceSuite::ValidateJsonResponse(
+    const ConformanceRequestSetting& setting, const Validator& validator) {
   const ConformanceRequest& request = setting.GetRequest();
   ConformanceResponse response;
   const std::string& effective_test_name = setting.GetTestName();
+  ConformanceLevel level = setting.GetLevel();
 
   if (!RunTest(effective_test_name, request, &response)) {
     return;
@@ -887,6 +1026,17 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithValidator(
     return;
   }
   ReportSuccess(test);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuite::RunValidJsonTestWithValidator(
+    const std::string& test_name, ConformanceLevel level,
+    const std::string& input_json, const Validator& validator) {
+  MessageType prototype;
+  ConformanceRequestSetting setting(
+      level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
+      prototype, test_name, input_json);
+  ValidateJsonResponse(setting, validator);
 }
 
 template <typename MessageType>
@@ -947,6 +1097,18 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::
       level, ::conformance::PROTOBUF, ::conformance::JSON,
       ::conformance::JSON_TEST, input, test_name, input.SerializeAsString());
   suite_.RunValidInputTest(setting, equivalent_text_format);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<MessageType>::
+    RunValidJsonTestWithProtobufInput(const std::string& test_name,
+                                      ConformanceLevel level,
+                                      const MessageType& input,
+                                      const Validator& validator) {
+  ConformanceRequestSetting setting(
+      level, ::conformance::PROTOBUF, ::conformance::JSON,
+      ::conformance::JSON_TEST, input, test_name, input.SerializeAsString());
+  suite_.ValidateJsonResponse(setting, validator);
 }
 
 template <typename MessageType>
@@ -1705,6 +1867,46 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::
           tag(field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
           delim(absl::StrCat(good_key_data,
                              MismatchedWireTypeField(2, value_wire_type)))));
+
+  // Map entry key or value encoded with a FIXED64 wrong tag type.
+  RunMapEntryWireTypeMismatchTest(
+      absl::StrCat("ValidDataMap", key_type_name, value_type_name,
+                   ".MapEntryKeyWrongTagType"),
+      absl::StrCat(
+          tag(field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+          delim(absl::StrCat(Fixed64WrongTagTypeField(1, good_key_data),
+                             good_value_data))));
+  RunMapEntryWireTypeMismatchTest(
+      absl::StrCat("ValidDataMap", key_type_name, value_type_name,
+                   ".MapEntryValueWrongTagType"),
+      absl::StrCat(
+          tag(field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+          delim(absl::StrCat(good_key_data,
+                             Fixed64WrongTagTypeField(2, good_value_data)))));
+
+  if (key_type == FieldDescriptor::TYPE_INT32 &&
+      value_type == FieldDescriptor::TYPE_INT32) {
+    // Map entry key encoded with FIXED32 or LENGTH_DELIMITED wrong tag type.
+    const std::string fixed32_wrong_tag_entry =
+        absl::StrCat(tag(1, WireFormatLite::WIRETYPE_FIXED32),
+                     tag(1, WireFormatLite::WIRETYPE_VARINT), varint(5),
+                     tag(2, WireFormatLite::WIRETYPE_VARINT), varint(7));
+    RunMapEntryWireTypeMismatchTest(
+        "ValidDataMap.INT32.INT32.MapEntryWrongTagTypeFixed32",
+        absl::StrCat(
+            tag(field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+            delim(fixed32_wrong_tag_entry)));
+
+    const std::string length_delimited_payload = absl::StrCat(
+        varint(5), tag(2, WireFormatLite::WIRETYPE_VARINT), varint(7),
+        tag(3, WireFormatLite::WIRETYPE_VARINT), longvarint(0, 3));
+    ABSL_CHECK_EQ(length_delimited_payload.size(), 8u);
+    RunMapEntryWireTypeMismatchTest(
+        "ValidDataMap.INT32.INT32.MapEntryWrongTagTypeLengthDelimited",
+        absl::StrCat(
+            tag(field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+            delim(len(1, length_delimited_payload))));
+  }
 }
 
 template <typename MessageType>
@@ -1977,6 +2179,39 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::TestUnmatchedGroup() {
       absl::StrCat(tag(1, WireFormatLite::WIRETYPE_START_GROUP),
                    len(2, "hello world")),
       "UnmatchedStartGroupWithData", REQUIRED);
+  ExpectParseFailureForProto(
+      absl::StrCat(tag(201, WireFormatLite::WIRETYPE_START_GROUP),
+                   field(202, WireFormatLite::WIRETYPE_VARINT, varint(5))),
+      "UnmatchedStartGroupWithValidField", REQUIRED);
+  ExpectParseFailureForProto(
+      absl::StrCat(tag(1234, WireFormatLite::WIRETYPE_START_GROUP),
+                   field(1, WireFormatLite::WIRETYPE_VARINT, varint(5))),
+      "UnmatchedStartGroupUnknownWithValidField", REQUIRED);
+  // Outer group missing its END_GROUP after skipping an inner unknown group
+  // that uses the same field number.
+  ExpectParseFailureForProto(
+      absl::StrCat(
+          tag(201, WireFormatLite::WIRETYPE_START_GROUP),
+          group(201, field(202, WireFormatLite::WIRETYPE_VARINT, varint(5)))),
+      "UnmatchedStartGroupNestedSameFieldNumber", REQUIRED);
+  ExpectParseFailureForProto(
+      absl::StrCat(
+          tag(1234, WireFormatLite::WIRETYPE_START_GROUP),
+          group(1234, field(1, WireFormatLite::WIRETYPE_VARINT, varint(5)))),
+      "UnmatchedStartGroupUnknownNestedSameFieldNumber", REQUIRED);
+  // Non-empty groups truncated by an enclosing length-delimited submessage
+  // boundary rather than outer stream EOF.
+  ExpectParseFailureForProto(
+      len(18,
+          absl::StrCat(tag(201, WireFormatLite::WIRETYPE_START_GROUP),
+                       field(1, WireFormatLite::WIRETYPE_VARINT, varint(5)))),
+      "UnmatchedStartGroupWithValidFieldNestedLen", REQUIRED);
+  ExpectParseFailureForProto(
+      len(18,
+          len(2, absl::StrCat(
+                     tag(201, WireFormatLite::WIRETYPE_START_GROUP),
+                     field(202, WireFormatLite::WIRETYPE_VARINT, varint(5))))),
+      "UnmatchedStartGroupInSubmessage", REQUIRED);
 
   ExpectParseFailureForProto(
       absl::StrCat(tag(201, WireFormatLite::WIRETYPE_START_GROUP),
@@ -2408,6 +2643,8 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunAllTests() {
                                  FieldDescriptor::TYPE_BOOL);
     TestMapEntryWireTypeMismatch(FieldDescriptor::TYPE_STRING,
                                  FieldDescriptor::TYPE_STRING);
+    TestMapEntryWireTypeMismatch(FieldDescriptor::TYPE_STRING,
+                                 FieldDescriptor::TYPE_ENUM);
     TestMapEntryWireTypeMismatch(FieldDescriptor::TYPE_STRING,
                                  FieldDescriptor::TYPE_MESSAGE);
 
@@ -3096,6 +3333,27 @@ void BinaryAndJsonConformanceSuiteImpl<
                    R"({"optionalFloat": "Infinity"})", "optional_float: inf");
   RunValidJsonTest("FloatFieldNegativeInfinity", REQUIRED,
                    R"({"optionalFloat": "-Infinity"})", "optional_float: -inf");
+  RunValidJsonTestWithValidator(
+      "FloatFieldNanValidator", REQUIRED, R"({"optionalFloat": "NaN"})",
+      [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalFloat"].type() == Json::stringValue &&
+               value["optionalFloat"].asString() == "NaN";
+      });
+  RunValidJsonTestWithValidator(
+      "FloatFieldInfinityValidator", REQUIRED,
+      R"({"optionalFloat": "Infinity"})", [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalFloat"].type() == Json::stringValue &&
+               value["optionalFloat"].asString() == "Infinity";
+      });
+  RunValidJsonTestWithValidator(
+      "FloatFieldNegativeInfinityValidator", REQUIRED,
+      R"({"optionalFloat": "-Infinity"})", [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalFloat"].type() == Json::stringValue &&
+               value["optionalFloat"].asString() == "-Infinity";
+      });
   // Non-canonical Nan will be correctly normalized.
   {
     MessageType message;
@@ -3219,6 +3477,27 @@ void BinaryAndJsonConformanceSuiteImpl<
   RunValidJsonTest("DoubleFieldNegativeInfinity", REQUIRED,
                    R"({"optionalDouble": "-Infinity"})",
                    "optional_double: -inf");
+  RunValidJsonTestWithValidator(
+      "DoubleFieldNanValidator", REQUIRED, R"({"optionalDouble": "NaN"})",
+      [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalDouble"].type() == Json::stringValue &&
+               value["optionalDouble"].asString() == "NaN";
+      });
+  RunValidJsonTestWithValidator(
+      "DoubleFieldInfinityValidator", REQUIRED,
+      R"({"optionalDouble": "Infinity"})", [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalDouble"].type() == Json::stringValue &&
+               value["optionalDouble"].asString() == "Infinity";
+      });
+  RunValidJsonTestWithValidator(
+      "DoubleFieldNegativeInfinityValidator", REQUIRED,
+      R"({"optionalDouble": "-Infinity"})", [](const Json::Value& value) {
+        return value.isObject() &&
+               value["optionalDouble"].type() == Json::stringValue &&
+               value["optionalDouble"].asString() == "-Infinity";
+      });
   // Non-canonical Nan will be correctly normalized.
   {
     MessageType message;
@@ -3515,6 +3794,44 @@ void BinaryAndJsonConformanceSuiteImpl<
   RunValidJsonTest("PrimitiveRepeatedField", REQUIRED,
                    R"({"repeatedInt32": [1, 2, 3, 4]})",
                    "repeated_int32: [1, 2, 3, 4]");
+  {
+    const Validator validator = [](const Json::Value& value) {
+      auto is_json_number = [](const Json::Value& element, double expected) {
+        return (element.type() == Json::intValue ||
+                element.type() == Json::uintValue ||
+                element.type() == Json::realValue) &&
+               element.asDouble() == expected;
+      };
+      auto is_json_string = [](const Json::Value& element,
+                               absl::string_view expected) {
+        return element.type() == Json::stringValue &&
+               element.asString() == expected;
+      };
+      if (!value.isObject()) {
+        return false;
+      }
+      const Json::Value& elements = value["repeatedDouble"];
+      return elements.isArray() && elements.size() == 5 &&
+             is_json_number(elements[0], 0.0) &&
+             is_json_string(elements[1], "Infinity") &&
+             is_json_string(elements[2], "-Infinity") &&
+             is_json_string(elements[3], "NaN") &&
+             is_json_number(elements[4], 1.0);
+    };
+    RunValidJsonTestWithValidator(
+        "DoubleRepeatedFieldNanAndInfinityValidator", REQUIRED,
+        R"({"repeatedDouble": [0, "Infinity", "-Infinity", "NaN", 1]})",
+        validator);
+    MessageType message;
+    message.add_repeated_double(0.0);
+    message.add_repeated_double(std::numeric_limits<double>::infinity());
+    message.add_repeated_double(-std::numeric_limits<double>::infinity());
+    message.add_repeated_double(std::numeric_limits<double>::quiet_NaN());
+    message.add_repeated_double(1.0);
+    RunValidJsonTestWithProtobufInput(
+        "DoubleRepeatedFieldNanAndInfinityValidator", REQUIRED, message,
+        validator);
+  }
   RunValidJsonTest("EnumRepeatedField", REQUIRED,
                    R"({"repeatedNestedEnum": ["FOO", "BAR", "BAZ"]})",
                    "repeated_nested_enum: [FOO, BAR, BAZ]");

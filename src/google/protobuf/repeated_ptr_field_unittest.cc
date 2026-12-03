@@ -106,6 +106,11 @@ class RepeatedPtrFieldTest : public testing::Test {
     RepeatedPtrFieldBase* base = &field;
     base->TryShrinkToFit(arena);
   }
+
+  template <typename T>
+  static RepeatedPtrFieldBase& AsBase(RepeatedPtrField<T>& field) {
+    return field;
+  }
 };
 
 TEST(RepeatedPtrOverPtrsIteratorTest, Traits) {
@@ -350,7 +355,7 @@ TEST_F(RepeatedPtrFieldTest, DestroyErroneousIncorrectElement) {
   // The destructor of `RepeatedPtrField` verifies that all elements are of the
   // expected type.
   ASSERT_DEATH(destroy_wrong_element_type(),
-               "Type mismatch in RepeatedPtrFieldBase::DestroyMessageLites");
+               "Type mismatch in RepeatedPtrField");
 #endif
 }
 
@@ -367,7 +372,7 @@ TEST_F(RepeatedPtrFieldTest, DestroyErroneousMixedElements) {
   // The destructor of `RepeatedPtrField` verifies that all elements are of the
   // same type if the element type is `Message` or `MessageLite`.
   ASSERT_DEATH(destroy_heterogenous_repeated_field(),
-               "Type mismatch in RepeatedPtrFieldBase::DestroyMessageLites");
+               "Type mismatch in RepeatedPtrField");
 #endif
 }
 
@@ -975,6 +980,26 @@ TEST_F(RepeatedPtrFieldTest, CopyFromSelf) {
   me.CopyFrom(me);
   ASSERT_EQ(1, me.size());
   EXPECT_EQ("1", me.Get(0));
+}
+
+TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperCopyFrom) {
+  using Field = RepeatedPtrField<TestAllTypes::NestedMessage>;
+  Field empty_src, reserved_src, dst;
+
+  dst.Add()->set_bb(42);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(empty_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 2);
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 16);
+  dst.Add()->set_bb(11);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(reserved_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  dst.Add()->set_bb(123);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(dst), AsBase(dst));
+  ASSERT_EQ(dst.size(), 1);
+  EXPECT_EQ(dst.Get(0).bb(), 123);
 }
 
 TEST_F(RepeatedPtrFieldTest, Erase) {

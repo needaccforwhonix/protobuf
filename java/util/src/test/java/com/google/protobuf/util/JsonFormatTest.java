@@ -19,8 +19,13 @@ import com.google.protobuf.Any;
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.DescriptorProtos.DescriptorProto;
+import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
+import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.Descriptors.Descriptor;
+import com.google.protobuf.Descriptors.DescriptorValidationException;
 import com.google.protobuf.Descriptors.FieldDescriptor;
+import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.DoubleValue;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.ExtensionRegistry;
@@ -70,6 +75,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -1494,6 +1501,51 @@ public class JsonFormatTest {
   }
 
   @Test
+  public void testTypeRegistryWithDeepImportChain() throws Exception {
+    // first.proto, second.proto, and top.proto all define test.Foo. top.proto imports a long chain
+    // of files that ends with first.proto, and then second.proto. Files are added depth-first in
+    // import order, each after the files it imports, so first.proto's test.Foo is the one kept.
+    FileDescriptor first = buildFile("first.proto", "Foo");
+    FileDescriptor file = first;
+    for (int i = 0; i < 10000; i++) {
+      file = buildFile("import_" + i + ".proto", "Import" + i, file);
+    }
+    Descriptor top =
+        buildFile("top.proto", "Foo", file, buildFile("second.proto", "Foo"))
+            .findMessageTypeByName("Foo");
+    TypeRegistry.Builder builder = TypeRegistry.newBuilder();
+
+    TypeRegistry registry = startWithSmallStack(() -> builder.add(top).build()).get();
+
+    assertThat(registry.find("test.Foo")).isSameInstanceAs(first.findMessageTypeByName("Foo"));
+  }
+
+  /** Builds a file in package "test" that defines one message and imports {@code dependencies}. */
+  private static FileDescriptor buildFile(
+      String name, String messageName, FileDescriptor... dependencies)
+      throws DescriptorValidationException {
+    FileDescriptorProto.Builder proto =
+        FileDescriptorProto.newBuilder()
+            .setName(name)
+            .setPackage("test")
+            .addMessageType(DescriptorProto.newBuilder().setName(messageName));
+    for (FileDescriptor dependency : dependencies) {
+      proto.addDependency(dependency.getName());
+    }
+    return FileDescriptor.buildFrom(proto.build(), dependencies);
+  }
+
+  /**
+   * Starts {@code callable} on a thread that requests a small stack, which recursion over a long
+   * import chain would overflow. The JVM may round the size up to a platform minimum.
+   */
+  private static <T> FutureTask<T> startWithSmallStack(Callable<T> callable) {
+    FutureTask<T> task = new FutureTask<>(callable);
+    new Thread(null, task, "small-stack", 128 * 1024).start();
+    return task;
+  }
+
+  @Test
   public void testAnyFields() throws Exception {
     TestAllTypes content = TestAllTypes.newBuilder().setOptionalInt32(1234).build();
     TestAny message = TestAny.newBuilder().setAnyValue(Any.pack(content)).build();
@@ -2061,6 +2113,78 @@ public class JsonFormatTest {
     assertThat(JsonFormat.printer().print(message))
         .isEqualTo("{\n" + "  \"@value\": 12345\n" + "}");
     assertRoundTripEquals(message);
+  }
+
+  @Test
+  public void testCustomJsonNameIsEscaped() throws Exception {
+    FileDescriptorProto fileProto =
+        FileDescriptorProto.newBuilder()
+            .setName("evil_json_name.proto")
+            .setSyntax("proto3")
+            .addMessageType(
+                DescriptorProto.newBuilder()
+                    .setName("EvilJsonName")
+                    .addField(
+                        FieldDescriptorProto.newBuilder()
+                            .setName("value")
+                            .setNumber(1)
+                            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                            .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                            .setJsonName("a\":0,\"b\\\n</script>")))
+            .build();
+    Descriptor descriptor =
+        FileDescriptor.buildFrom(fileProto, new FileDescriptor[0])
+            .findMessageTypeByName("EvilJsonName");
+    DynamicMessage message =
+        DynamicMessage.newBuilder(descriptor)
+            .setField(descriptor.findFieldByName("value"), 1)
+            .build();
+
+    String json = JsonFormat.printer().omittingInsignificantWhitespace().print(message);
+
+    assertThat(json).isEqualTo("{\"a\\\":0,\\\"b\\\\\\n\\u003c/script\\u003e\":1}");
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(descriptor);
+    JsonFormat.parser().merge(json, builder);
+    assertThat(builder.build()).isEqualTo(message);
+  }
+
+  @Test
+  public void testFullyQualifiedExtensionNameIsEscaped() throws Exception {
+    // Package names are not validated when building descriptors dynamically.
+    FileDescriptorProto fileProto =
+        FileDescriptorProto.newBuilder()
+            .setName("evil_package.proto")
+            .setPackage("p\"]:0,\"<q")
+            .addMessageType(
+                DescriptorProto.newBuilder()
+                    .setName("Extendee")
+                    .addExtensionRange(
+                        DescriptorProto.ExtensionRange.newBuilder().setStart(1).setEnd(2)))
+            .addExtension(
+                FieldDescriptorProto.newBuilder()
+                    .setName("ext")
+                    .setNumber(1)
+                    .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                    .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                    .setExtendee(".p\"]:0,\"<q.Extendee"))
+            .build();
+    FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+    Descriptor descriptor = file.findMessageTypeByName("Extendee");
+    FieldDescriptor extension = file.findExtensionByName("ext");
+    DynamicMessage message = DynamicMessage.newBuilder(descriptor).setField(extension, 1).build();
+
+    String json =
+        JsonFormat.printer()
+            .omittingInsignificantWhitespace()
+            .printingFullyQualifiedExtensionNames()
+            .print(message);
+
+    assertThat(json).isEqualTo("{\"[p\\\"]:0,\\\"\\u003cq.ext]\":1}");
+    ExtensionRegistry extensionRegistry = ExtensionRegistry.newInstance();
+    extensionRegistry.add(extension);
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(descriptor);
+    JsonFormat.parser().usingExtensionRegistry(extensionRegistry).merge(json, builder);
+    assertThat(builder.build()).isEqualTo(message);
   }
 
   // Regression test for b/73832901. Make sure html tags are escaped.

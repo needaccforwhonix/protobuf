@@ -178,7 +178,6 @@ bool IsMapEntryField(const FieldDescriptor* field) {
           field->containing_type()->options().map_entry());
 }
 
-
 inline bool InRealOneof(const FieldDescriptor* field) {
   return field->real_containing_oneof() != nullptr;
 }
@@ -639,6 +638,8 @@ void DynamicMessage::operator delete(DynamicMessage* msg,
 DynamicMessage::~DynamicMessage() {
   const Descriptor* descriptor = type_info_->globals->class_data.descriptor();
 
+  _internal_metadata_.Delete<UnknownFieldSet>();
+
   if (type_info_->extensions_offset != -1) {
     reinterpret_cast<ExtensionSet*>(MutableExtensionsRaw())->~ExtensionSet();
   }
@@ -758,8 +759,6 @@ DynamicMessage::~DynamicMessage() {
         }
     }
   }
-
-  _internal_metadata_.Delete<UnknownFieldSet>();
 }
 
 void* DynamicMessage::NewImpl(const void* prototype, void* mem, Arena* arena) {
@@ -830,7 +829,8 @@ const Message* DynamicMessageFactory::GetPrototypeNoLock(
     const Descriptor* PROTOBUF_NONNULL type) {
   if (delegate_to_generated_factory_ &&
       type->file()->pool() == DescriptorPool::generated_pool()) {
-    const Message* result = MessageFactory::TryGetGeneratedPrototype(type);
+    const Message* result =
+        MessageFactory::TryGetGeneratedPrototype(type, this);
     if (result != nullptr) return result;
     // Otherwise, we will create it dynamically so keep going.
   }
@@ -866,6 +866,16 @@ const Message* DynamicMessageFactory::GetPrototypeNoLock(
   // space.
   int size = sizeof(DynamicMessage);
   size = AlignOffset(size);
+
+  // Next the ExtensionSet, if any, matching generated C++ layout.
+  if (type->extension_range_count() > 0) {
+    type_info->extensions_offset = size;
+    size += sizeof(ExtensionSet);
+    size = AlignOffset(size);
+  } else {
+    // No extensions.
+    type_info->extensions_offset = -1;
+  }
 
   // Next the has_bits, which is an array of uint32s.
   type_info->has_bits_offset = -1;
@@ -939,16 +949,6 @@ const Message* DynamicMessageFactory::GetPrototypeNoLock(
   } else {
     // No oneofs.
     type_info->oneof_case_offset = -1;
-  }
-
-  // The ExtensionSet, if any.
-  if (type->extension_range_count() > 0) {
-    type_info->extensions_offset = size;
-    size += sizeof(ExtensionSet);
-    size = AlignOffset(size);
-  } else {
-    // No extensions.
-    type_info->extensions_offset = -1;
   }
 
   // All the fields.

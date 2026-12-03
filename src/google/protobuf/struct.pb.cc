@@ -160,8 +160,7 @@ static_assert(alignof(ListValueGlobalsTypeInternal) ==
 
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const ListValueGlobalsTypeInternal
-        PROTOBUF_ALIGNAS(
-            ::_pbi::kClassDataAlignment) ListValue_globals_ PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+        ListValue_globals_ alignas(::_pbi::kClassDataAlignment) PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
 class Struct::_Internal {
  public:
   using HasBits = decltype(::std::declval<Struct>()._impl_._has_bits_);
@@ -281,8 +280,7 @@ static_assert(alignof(StructGlobalsTypeInternal) ==
 
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const StructGlobalsTypeInternal
-        PROTOBUF_ALIGNAS(
-            ::_pbi::kClassDataAlignment) Struct_globals_ PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+        Struct_globals_ alignas(::_pbi::kClassDataAlignment) PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
 class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Struct_FieldsEntry_DoNotUse final
     : public ::google::protobuf::internal::MapEntry<::std::string, ::google::protobuf::Message,
                              ::google::protobuf::internal::WireFormatLite::TYPE_STRING,
@@ -427,8 +425,7 @@ static_assert(alignof(Struct_FieldsEntry_DoNotUseGlobalsTypeInternal) ==
 
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const Struct_FieldsEntry_DoNotUseGlobalsTypeInternal
-        PROTOBUF_ALIGNAS(
-            ::_pbi::kClassDataAlignment) Struct_FieldsEntry_DoNotUse_globals_ PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+        Struct_FieldsEntry_DoNotUse_globals_ alignas(::_pbi::kClassDataAlignment) PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
 class Value::_Internal {
  public:
   static constexpr ::int32_t kOneofCaseOffset =
@@ -554,51 +551,49 @@ static_assert(alignof(ValueGlobalsTypeInternal) ==
 
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_EXPORT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const ValueGlobalsTypeInternal
-        PROTOBUF_ALIGNAS(
-            ::_pbi::kClassDataAlignment) Value_globals_ PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+        Value_globals_ alignas(::_pbi::kClassDataAlignment) PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
 }  // namespace protobuf
 }  // namespace google
 static const ::_pb::EnumDescriptor* PROTOBUF_NONNULL
     file_level_enum_descriptors_google_2fprotobuf_2fstruct_2eproto[1];
 static constexpr const ::_pb::ServiceDescriptor* PROTOBUF_NONNULL* PROTOBUF_NULLABLE
     file_level_service_descriptors_google_2fprotobuf_2fstruct_2eproto = nullptr;
-const ::uint32_t
-    TableStruct_google_2fprotobuf_2fstruct_2eproto::offsets[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
-        protodesc_cold) = {
-        0x081, // bitmap
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_._has_bits_),
-        5, // hasbit index offset
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_.key_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_.value_),
-        0,
-        1,
-        0x081, // bitmap
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct, _impl_._has_bits_),
-        4, // hasbit index offset
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct, _impl_.fields_),
-        0,
-        0x004, // bitmap
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_._oneof_case_[0]),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
-        0x081, // bitmap
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::ListValue, _impl_._has_bits_),
-        4, // hasbit index offset
-        PROTOBUF_FIELD_OFFSET(::google::protobuf::ListValue, _impl_.values_),
-        0,
+ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+const ::uint32_t TableStruct_google_2fprotobuf_2fstruct_2eproto::offsets[] = {
+    0x081, // bitmap
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_._has_bits_),
+    5, // hasbit index offset
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_.key_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct_FieldsEntry_DoNotUse, _impl_.value_),
+    0,
+    1,
+    0x081, // bitmap
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct, _impl_._has_bits_),
+    4, // hasbit index offset
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Struct, _impl_.fields_),
+    0,
+    0x004, // bitmap
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_._oneof_case_[0]),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::Value, _impl_.kind_),
+    0x081, // bitmap
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::ListValue, _impl_._has_bits_),
+    4, // hasbit index offset
+    PROTOBUF_FIELD_OFFSET(::google::protobuf::ListValue, _impl_.values_),
+    0,
 };
 
-static const ::_pbi::MigrationSchema
-    schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
-        {0, sizeof(::google::protobuf::Struct_FieldsEntry_DoNotUse)},
-        {7, sizeof(::google::protobuf::Struct)},
-        {12, sizeof(::google::protobuf::Value)},
-        {21, sizeof(::google::protobuf::ListValue)},
+ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+static const ::_pbi::MigrationSchema schemas[] = {
+    {0, sizeof(::google::protobuf::Struct_FieldsEntry_DoNotUse)},
+    {7, sizeof(::google::protobuf::Struct)},
+    {12, sizeof(::google::protobuf::Value)},
+    {21, sizeof(::google::protobuf::ListValue)},
 };
 static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
     file_message_globals[] = {
@@ -607,8 +602,8 @@ static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
         &::google::protobuf::Value_globals_,
         &::google::protobuf::ListValue_globals_,
 };
-const char descriptor_table_protodef_google_2fprotobuf_2fstruct_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
-    protodesc_cold) = {
+ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+const char descriptor_table_protodef_google_2fprotobuf_2fstruct_2eproto[] = {
     "\n\034google/protobuf/struct.proto\022\017google.p"
     "rotobuf\"\204\001\n\006Struct\0223\n\006fields\030\001 \003(\0132#.goo"
     "gle.protobuf.Struct.FieldsEntry\032E\n\013Field"
@@ -728,12 +723,12 @@ Struct::~Struct() {
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Struct::SharedDtor(
     MessageLite& self) {
   Struct& this_ = static_cast<Struct&>(self);
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._impl_.~Impl_();
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(!::_pbi::HasArena(this_));
+  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -986,15 +981,15 @@ Value::~Value() {
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Value::SharedDtor(
     MessageLite& self) {
   Value& this_ = static_cast<Value&>(self);
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(!::_pbi::HasArena(this_));
   if (this_.has_kind()) {
     this_.clear_kind();
   }
   this_._impl_.~Impl_();
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
 }
 
 void Value::clear_kind() {
@@ -1335,12 +1330,12 @@ ListValue::~ListValue() {
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ListValue::SharedDtor(
     MessageLite& self) {
   ListValue& this_ = static_cast<ListValue&>(self);
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._impl_.~Impl_();
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(!::_pbi::HasArena(this_));
+  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
